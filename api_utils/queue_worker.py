@@ -149,23 +149,39 @@ async def queue_worker() -> None:
                     if GlobalState.IS_QUOTA_EXCEEDED
                     else "Graceful Rotation Pending"
                 )
-                logger.info(f"⏸️ Pausing worker for Auth Rotation ({reason})...")
-                GlobalState.start_recovery()
-                try:
-                    current_model_id = state.current_ai_studio_model_id
-                    rotation_success = await perform_auth_rotation(
-                        target_model_id=current_model_id or ""
-                    )
-                    if rotation_success:
-                        GlobalState.NEEDS_ROTATION = False
-                        logger.info("✅ Auth rotation completed successfully.")
+                
+                # [FIX-INFINITE-LOOP] Check if rotation is disabled before attempting
+                from config.settings import AUTO_ROTATE_AUTH_PROFILE
+                if not AUTO_ROTATE_AUTH_PROFILE:
+                    # Rotation disabled - handle differently based on flag type
+                    if GlobalState.IS_QUOTA_EXCEEDED:
+                        # Real quota exceeded (Google 429) - return clear error
+                        logger.critical(f"⛔ {reason} - Rotation disabled, returning quota error")
+                        GlobalState.reset_quota_status()
+                        # Re-queue will be handled by existing request processing
                     else:
-                        logger.error("❌ Auth rotation failed.")
-                        await asyncio.sleep(1)
-                finally:
-                    GlobalState.finish_recovery()
-                if not rotation_success:
-                    continue
+                        # Soft local token limit - clear flag and continue
+                        logger.info(f"ℹ️ {reason} - Rotation disabled, clearing soft flag")
+                        GlobalState.NEEDS_ROTATION = False
+                else:
+                    # Rotation enabled - proceed with normal rotation flow
+                    logger.info(f"⏸️ Pausing worker for Auth Rotation ({reason})...")
+                    GlobalState.start_recovery()
+                    try:
+                        current_model_id = state.current_ai_studio_model_id
+                        rotation_success = await perform_auth_rotation(
+                            target_model_id=current_model_id or ""
+                        )
+                        if rotation_success:
+                            GlobalState.NEEDS_ROTATION = False
+                            logger.info("✅ Auth rotation completed successfully.")
+                        else:
+                            logger.error("❌ Auth rotation failed.")
+                            await asyncio.sleep(1)
+                    finally:
+                        GlobalState.finish_recovery()
+                    if not rotation_success:
+                        continue
 
             if GlobalState.IS_SHUTTING_DOWN.is_set():
                 break
@@ -445,17 +461,19 @@ async def queue_worker() -> None:
                 result_future.cancel()
             break
         except QuotaExceededError:
-            try:
-                if await _test_client_connection(req_id, http_request):
-                    request_queue.put_nowait(request_item)
-                elif result_future and not result_future.done():
-                    result_future.set_exception(
-                        HTTPException(
-                            status_code=499, detail="Disconnected during quota error"
-                        )
+            # When auto-rotation is disabled, do not requeue indefinitely.
+            # Return a clear quota error that the client can understand.
+            logger.warning(f"[{req_id}] Quota exceeded but rotation disabled – returning 429.")
+            if not GlobalState.IS_QUOTA_EXCEEDED:
+                GlobalState.set_quota_exceeded(message=str(quota_err) if 'quota_err' in dir() else "Quota exceeded")
+            # Do NOT put request back on queue – client should receive error and retry later
+            if result_future and not result_future.done():
+                result_future.set_exception(
+                    HTTPException(
+                        status_code=429,
+                        detail=f"[{req_id}] Quota exceeded (global limit reached; auto-rotation disabled).",
                     )
-            except Exception:
-                pass
+                )
         except Exception as e:
             logger.error(f"[{req_id}] Unexpected error: {e}", exc_info=True)
             if result_future and not result_future.done():

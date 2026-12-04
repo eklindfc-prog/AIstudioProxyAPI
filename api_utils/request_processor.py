@@ -744,14 +744,20 @@ async def _process_request_refactored(
     # [GR-03] Pre-Flight Graceful Rotation Check
     if GlobalState.NEEDS_ROTATION:
         logger.info(f"[{req_id}] 🔄 Graceful Rotation Pending. Initiating rotation...")
-        from api_utils.server_state import state
-
-        current_model_id = state.current_ai_studio_model_id
+        from config.settings import AUTO_ROTATE_AUTH_PROFILE
         from browser_utils.auth_rotation import perform_auth_rotation
 
-        if await perform_auth_rotation(target_model_id=current_model_id):
+        if not AUTO_ROTATE_AUTH_PROFILE:
+            # Auto-rotation disabled - do NOT attempt rotation; clear flag so request proceeds.
+            logger.info(
+                f"[{req_id}] Auto-rotation disabled (AUTO_ROTATE_AUTH_PROFILE=false) – skipping rotation."
+            )
             GlobalState.NEEDS_ROTATION = False
-            logger.info(f"[{req_id}] ✅ Pre-flight rotation complete.")
+        else:
+            current_model_id = state.current_ai_studio_model_id
+            if await perform_auth_rotation(target_model_id=current_model_id):
+                GlobalState.NEEDS_ROTATION = False
+                logger.info(f"[{req_id}] ✅ Pre-flight rotation complete.")
 
     is_connected = await _test_client_connection(req_id, http_request)
     if not is_connected:

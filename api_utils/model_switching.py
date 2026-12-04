@@ -2,6 +2,7 @@
 from playwright.async_api import Page as AsyncPage
 
 from api_utils.server_state import state
+from config.global_state import GlobalState
 from logging_utils import set_request_id
 
 from .context_types import RequestContext
@@ -56,6 +57,15 @@ async def handle_model_switching(
     # Assert non-None values required for model switching
     assert page is not None, "Page must be ready for model switching"
     assert model_id_to_use is not None, "Target model ID must be set"
+
+    # [FIX-MODEL-SWITCH] If a model switch fallback was computed (soft limit on
+    # current model but another model has quota headroom), prefer the alternate.
+    alternate = GlobalState.ALTERNATE_MODEL_FOR_SWITCH
+    if alternate and alternate != model_id_to_use:
+        logger.info(
+            f"[{req_id}] Model switch fallback available: using alternate '{alternate}' instead of '{model_id_to_use}'"
+        )
+        model_id_to_use = alternate
 
     async with model_switching_lock:
         if state.current_ai_studio_model_id != model_id_to_use:

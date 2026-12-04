@@ -54,6 +54,8 @@ class GlobalState:
     DEPLOYMENT_EMERGENCY_MODE = False
     # Event to signal that recovery is complete and streams can resume
     RECOVERY_EVENT = asyncio.Event()
+    # [FIX-MODEL-SWITCH] Fallback model ID for when auth rotation is disabled
+    ALTERNATE_MODEL_FOR_SWITCH: Optional[str] = None
     # [FIX-RACE] Track last rotation timestamp to handle race conditions
     LAST_ROTATION_TIMESTAMP = 0.0
 
@@ -156,7 +158,24 @@ class GlobalState:
         cls.current_profile_model_usage.clear()
         cls.current_profile_exhausted_models.clear()
 
+        # [FIX-MODEL-SWITCH] Clear alternate model fallback
+        cls.ALTERNATE_MODEL_FOR_SWITCH = None
+
         logger.info("✅ GLOBAL ALERT: Quota status manually reset.")
+    
+    @classmethod
+    def _find_alternate_model_with_quota(cls, current_model_key: str) -> Optional[str]:
+        """
+        Find another model key that has available quota headroom.
+        Returns the model key name (lowercase) or None if no suitable model found.
+        """
+        for model_key, usage in cls.current_profile_model_usage.items():
+            if model_key != current_model_key:
+                # Get the quota limit for this model (fallback to hard limit)
+                limit = cls.MODEL_QUOTA_LIMITS.get(model_key, cls.QUOTA_HARD_LIMIT)
+                if usage < limit:
+                    return model_key
+        return None
 
     @classmethod
     def increment_token_count(cls, count: int, model_id: str = "default"):
@@ -197,6 +216,13 @@ class GlobalState:
                 f"🔄 SOFT LIMIT REACHED ({model_key}): {current_usage} >= {QUOTA_SOFT_LIMIT}. Setting NEEDS_ROTATION flag."
             )
             cls.NEEDS_ROTATION = True
+            # [FIX-MODEL-SWITCH] If another model has quota headroom, set model switch fallback
+            alternate_model = cls._find_alternate_model_with_quota(model_key)
+            if alternate_model:
+                cls.ALTERNATE_MODEL_FOR_SWITCH = alternate_model
+                logger.info(
+                    f"🔄 Model switch fallback: model '{model_key}' hit soft limit; alternate model '{alternate_model}' has available quota."
+                )
 
         # Log status
         limit_str = f"{QUOTA_SOFT_LIMIT}(Soft)/{limit}(Hard)"

@@ -100,6 +100,7 @@ async def ensure_request_lock():
 
     from api_utils.server_state import state as server_state
     from config.global_state import GlobalState
+    from config.settings import AUTO_ROTATE_AUTH_PROFILE
 
     logger = server_state.logger
 
@@ -117,7 +118,7 @@ async def ensure_request_lock():
         # Wait loop to handle both Lock and Quota states
         # We wait if:
         # 1. Lock is NOT set (Rotation in progress)
-        # 2. Quota IS exceeded (Rotation about to start, or we need to wait for it)
+        # 2. Quota IS exceeded AND rotation is enabled (waiting for recovery)
         while (
             GlobalState.IS_QUOTA_EXCEEDED or not GlobalState.AUTH_ROTATION_LOCK.is_set()
         ):
@@ -151,6 +152,16 @@ async def ensure_request_lock():
                     )
             else:
                 # Lock is Open, but Quota is still marked Exceeded.
+                if GlobalState.IS_QUOTA_EXCEEDED and not AUTO_ROTATE_AUTH_PROFILE:
+                    # Rotation disabled but quota exceeded - don't wait for recovery that will never happen.
+                    # Return clear 429 immediately so client can handle it.
+                    from fastapi import HTTPException
+                    raise HTTPException(
+                        status_code=429,
+                        detail="Quota exceeded (auto-rotation disabled). Please try again later or check account limits.",
+                    )
+                
+                # Lock is Open, Quota is Exceeded, and rotation IS enabled.
                 # This implies the Watchdog is about to rotate, or we are in a race.
                 # We wait for the recovery event which signals rotation completion.
                 try:
