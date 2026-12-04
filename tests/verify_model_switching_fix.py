@@ -56,7 +56,7 @@ async def test_handle_model_switching_no_name_error():
         return True  # Simulate successful switch
 
     with patch('api_utils.model_switching.state', mock_state), \
-         patch('api_utils.model_switching.switch_ai_studio_model', new=mock_switch_model):
+         patch('browser_utils.switch_ai_studio_model', new=mock_switch_model):
 
         from api_utils.model_switching import handle_model_switching
 
@@ -133,7 +133,7 @@ async def test_handle_model_switching_state_not_server():
 
     try:
         with patch('api_utils.model_switching.state', mock_state), \
-             patch('api_utils.model_switching.switch_ai_studio_model', new=mock_switch):
+             patch('browser_utils.switch_ai_studio_model', new=mock_switch):
 
             from api_utils.model_switching import handle_model_switching
 
@@ -198,8 +198,8 @@ async def test_handle_model_switch_failure_uses_state():
         return MockHTTPError(message)
 
     with patch('api_utils.model_switching.state', mock_state), \
-         patch('api_utils.model_switching.switch_ai_studio_model', new=mock_switch_fail), \
-         patch('api_utils.model_switching.http_error', side_effect=mock_http_error):
+         patch('browser_utils.switch_ai_studio_model', new=mock_switch_fail), \
+         patch('api_utils.error_utils.http_error', side_effect=mock_http_error):
 
         from api_utils.model_switching import handle_model_switching
 
@@ -266,7 +266,7 @@ async def test_model_switching_consistency_check():
         return True
 
     with patch('api_utils.model_switching.state', mock_state), \
-         patch('api_utils.model_switching.switch_ai_studio_model', new=mock_switch):
+         patch('browser_utils.switch_ai_studio_model', new=mock_switch):
 
         from api_utils.model_switching import handle_model_switching
 
@@ -330,7 +330,7 @@ async def test_no_model_switch_needed():
         return True
 
     with patch('api_utils.model_switching.state', mock_state), \
-         patch('api_utils.model_switching.switch_ai_studio_model', new=mock_switch):
+         patch('browser_utils.switch_ai_studio_model', new=mock_switch):
 
         from api_utils.model_switching import handle_model_switching
 
